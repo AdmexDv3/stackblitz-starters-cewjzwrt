@@ -1,0 +1,1830 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Plataforma de Préstamo de Material - TecNM / ITP</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="app"></div>
+
+    <script>
+      const P = {
+        role: 'Alumno',
+        loginCategory: 'ESTUDIANTES', // 'ESTUDIANTES' | 'PERSONAL'
+        personalRole: 'Encargado', // 'Encargado' | 'Administrador'
+        screen: new URLSearchParams(location.search).get('screen') || 'login',
+        notice: '',
+        noticeKind: 'good',
+        isDebt: false,
+        requestState: 'Pendiente',
+        qty: 2,
+        stock: 3,
+        selectedMaterial: 'MULTIMETRO',
+        selectedIndex: 0,
+        loanActive: false,
+        loanUnits: 2,
+        returned: 0,
+        damaged: 0,
+        rejectReason: '',
+        accountActive: true,
+        report: 'Uso',
+        savedRequests: 3,
+        changes: [],
+      };
+
+      const ROLE_PROFILES = {
+        Alumno: {
+          label: 'Alumno',
+          name: 'ARRIAGA LARA NABOR',
+          id: '24200864',
+          email: 'l24200864@pachuca.tecnm.mx',
+          subline: '24200864',
+          initial: 'A',
+          avatarBg: '#c5d147',
+        },
+        Encargado: {
+          label: 'Encargado de Taller',
+          name: 'CARLOS REYES',
+          id: 'PER-005',
+          email: 'carlos.reyes@pachuca.tecnm.mx',
+          subline: 'PER-005 · ENCARGADO',
+          initial: 'C',
+          avatarBg: '#1177ff',
+        },
+        Administrador: {
+          label: 'Administrador / TI',
+          name: 'LAURA PÉREZ',
+          id: 'TI-001',
+          email: 'laura.perez@pachuca.tecnm.mx',
+          subline: 'TI-001 · ADMIN TI',
+          initial: 'L',
+          avatarBg: '#6750a4',
+        },
+      };
+
+      const DATA = {
+        mat: [
+          ['MAT-001', 'MULTIMETRO', 3, 1, 2],
+          ['MAT-002', 'PINZA AMPERIMÉTRICA', 1, 2, 2],
+          ['MAT-003', 'CAUTÍN ELÉCTRICO', 0, 0, 1],
+        ],
+        users: [
+          ['24200864', 'Arriaga Lara Nabor', 'Alumno', 'Activa'],
+          ['PER-005', 'Carlos Reyes', 'Encargado', 'Activa'],
+          ['TI-001', 'Laura Pérez', 'Administrador', 'Activa'],
+        ],
+      };
+
+      const MENU = {
+        Alumno: [
+          ['nueva-solicitud', 'SOLICITUDES'],
+          ['catalogo', 'CATÁLOGO'],
+          ['historial', 'HISTORIAL'],
+          ['perfil-rol', 'PERFIL'],
+        ],
+        Encargado: [
+          ['panel-encargado', 'INICIO'],
+          ['bandeja', 'SOLICITUDES'],
+          ['catalogo', 'CATÁLOGO'],
+          ['entrega', 'ENTREGAS'],
+          ['devolucion', 'DEVOLUCIONES'],
+          ['gestion-catalogo', 'INVENTARIO'],
+          ['etiquetas', 'ETIQUETAS QR'],
+          ['reportes', 'REPORTES'],
+        ],
+        Administrador: [
+          ['panel-admin', 'INICIO'],
+          ['usuarios', 'USUARIOS'],
+          ['respaldos', 'RESPALDOS'],
+          ['bitacora', 'BITÁCORA'],
+        ],
+      };
+
+      function e(s) {
+        return String(s)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function setScreen(s, role) {
+        P.screen = s;
+        if (role && ROLE_PROFILES[role]) P.role = role;
+        P.notice = '';
+        try {
+          history.replaceState(
+            {},
+            '',
+            location.pathname + '?screen=' + encodeURIComponent(s)
+          );
+        } catch (err) {}
+        render();
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      }
+
+      function setLoginCategory(cat) {
+        P.loginCategory = cat;
+        P.notice = '';
+        render();
+      }
+
+      function setPersonalRole(r) {
+        P.personalRole = r;
+        P.notice = '';
+        render();
+      }
+
+      function switchRole(role) {
+        if (!ROLE_PROFILES[role]) return;
+        P.role = role;
+        P.notice = `Perfil activo cambiado a ${ROLE_PROFILES[role].label} (${ROLE_PROFILES[role].name}).`;
+        P.noticeKind = 'good';
+        if (role === 'Alumno') P.screen = 'catalogo';
+        if (role === 'Encargado') P.screen = 'panel-encargado';
+        if (role === 'Administrador') P.screen = 'panel-admin';
+        render();
+      }
+
+      function notify(message, kind = 'good') {
+        P.notice = message;
+        P.noticeKind = kind;
+        render();
+      }
+
+      function get(id) {
+        return (document.getElementById(id)?.value || '').trim();
+      }
+
+      function alertBox(t, kind = 'warn') {
+        return `<div class="alert ${kind}">${t}</div>`;
+      }
+
+      function actionBtn(label, to, variant = 'primary') {
+        const cls =
+          variant === 'ghost'
+            ? 'btn btn--cancel'
+            : variant === 'danger'
+            ? 'btn btn--danger'
+            : 'btn btn--send';
+        return `<button type="button" class="${cls}" onclick="setScreen('${to}')">${label}</button>`;
+      }
+
+      function cardHead(code, title, subtitle, showPlus = true) {
+        return `
+        <div class="card__head">
+          ${
+            showPlus
+              ? `
+            <button type="button" class="card__add" aria-label="${e(
+              title
+            )}" onclick="setScreen('nueva-solicitud')">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#21005d" stroke-width="2.2">
+                <path d="M12 5v14M5 12h14"/>
+              </svg>
+            </button>
+          `
+              : ''
+          }
+          <div>
+            <h1>${e(title)}</h1>
+            <p>${e(subtitle)} <span class="head-code">· ${e(code)}</span></p>
+          </div>
+        </div>
+      `;
+      }
+
+      function boxField(
+        id,
+        labelText,
+        tagText,
+        type = 'text',
+        value = '',
+        placeholder = '',
+        extraAttrs = ''
+      ) {
+        return `
+        <div class="field">
+          <label class="form__label" for="${id}">${e(labelText)}</label>
+          <div class="box-control">
+            <span class="field__tag">${e(tagText)}</span>
+            <input id="${id}" type="${type}" value="${e(
+          value
+        )}" placeholder="${e(placeholder)}" ${extraAttrs}>
+          </div>
+        </div>
+      `;
+      }
+
+      function boxSelect(
+        id,
+        labelText,
+        tagText,
+        options,
+        selectedVal = '',
+        onChangeFn = ''
+      ) {
+        return `
+        <div class="field">
+          <label class="form__label" for="${id}">${e(labelText)}</label>
+          <div class="box-control">
+            <span class="field__tag">${e(tagText)}</span>
+            <select id="${id}" ${onChangeFn ? `onchange="${onChangeFn}"` : ''}>
+              ${options
+                .map((opt) => {
+                  const val = Array.isArray(opt) ? opt[0] : opt;
+                  const txt = Array.isArray(opt) ? opt[1] : opt;
+                  return `<option value="${e(val)}" ${
+                    val === selectedVal ? 'selected' : ''
+                  }>${e(txt)}</option>`;
+                })
+                .join('')}
+            </select>
+          </div>
+        </div>
+      `;
+      }
+
+      function panelView(title, cards) {
+        return `
+        ${cardHead(
+          'PANEL POR PERFIL',
+          title,
+          'SELECCIONA UN MÓDULO PARA CONTINUAR CON EL RECORRIDO'
+        )}
+        <div class="grid-cards">
+          ${cards
+            .map(
+              (c) => `
+            <div class="mini-card clickable" onclick="setScreen('${c[2]}')">
+              <div class="mini-card__top">
+                <span class="badge-code">${e(c[0])}</span>
+                <span class="kpi">${e(c[3] || '↗')}</span>
+              </div>
+              <h3>${e(c[1])}</h3>
+              <p>Abrir módulo y probar reglas del prototipo</p>
+            </div>
+          `
+            )
+            .join('')}
+        </div>
+      `;
+      }
+
+      /* ================= VISTA DE INICIO DE SESIÓN (DISEÑO DESKTOP) ================= */
+      function renderLoginScreen() {
+        const targetRole =
+          P.loginCategory === 'ESTUDIANTES' ? 'Alumno' : P.personalRole;
+        const demo = ROLE_PROFILES[targetRole];
+        const isStudent = P.loginCategory === 'ESTUDIANTES';
+
+        return `
+        <div class="auth-page">
+          <header class="auth-header">
+            <div class="auth-brand-left">
+              <img src="tec.png" alt="TecNM" class="auth-logo-tecnm">
+              <div class="auth-brand-text"></div>
+            </div>
+
+            <div class="auth-brand-right">
+              <img src="tecm.png" alt="ITP" class="auth-logo-itp">
+              <div class="auth-itp-badge" title="Instituto Tecnológico de Pachuca">ITP</div>
+            </div>
+          </header>
+
+          <main class="auth-main">
+            <h1 class="auth-title">INICIO DE SESIÓN</h1>
+
+            <!-- Selector PERSONAL / ESTUDIANTES -->
+            <div class="auth-checks">
+              <button type="button" class="auth-check-item" onclick="setLoginCategory('PERSONAL')">
+                <span class="auth-checkbox ${!isStudent ? 'is-checked' : ''}">
+                  ${
+                    !isStudent
+                      ? '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg>'
+                      : ''
+                  }
+                </span>
+                <span>PERSONAL</span>
+              </button>
+
+              <button type="button" class="auth-check-item" onclick="setLoginCategory('ESTUDIANTES')">
+                <span class="auth-checkbox ${isStudent ? 'is-checked' : ''}">
+                  ${
+                    isStudent
+                      ? '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg>'
+                      : ''
+                  }
+                </span>
+                <span>ESTUDIANTES</span>
+              </button>
+            </div>
+
+            <!-- Sub-selector cuando se marca PERSONAL (Encargado o Admin) -->
+            ${
+              !isStudent
+                ? `
+              <div class="auth-subroles">
+                <button type="button" class="${
+                  P.personalRole === 'Encargado' ? 'is-active' : ''
+                }" onclick="setPersonalRole('Encargado')">
+                  Encargado de Taller
+                </button>
+                <button type="button" class="${
+                  P.personalRole === 'Administrador' ? 'is-active' : ''
+                }" onclick="setPersonalRole('Administrador')">
+                  Administrador / TI
+                </button>
+              </div>
+            `
+                : ''
+            }
+
+            ${
+              P.notice
+                ? `<div class="auth-alert-wrap">${alertBox(
+                    e(P.notice),
+                    P.noticeKind
+                  )}</div>`
+                : ''
+            }
+
+            <form class="auth-form" onsubmit="event.preventDefault(); doLogin();">
+              <div class="auth-field">
+                <label for="loginControl">
+                  ${
+                    isStudent
+                      ? 'INGRESE SU NÚMERO DE CONTROL'
+                      : 'INGRESE SU IDENTIFICADOR DE PERSONAL'
+                  }
+                </label>
+                <input
+                  type="text"
+                  id="loginControl"
+                  value="${e(demo.id)}"
+                  placeholder="${
+                    isStudent
+                      ? 'Número de control'
+                      : 'Identificador de personal'
+                  }"
+                >
+              </div>
+
+              <div class="auth-field">
+                <label for="loginEmail">INGRESE SU CORREO ELECTRONICO (INSTITUCIONAL)</label>
+                <input
+                  type="email"
+                  id="loginEmail"
+                  value="${e(demo.email)}"
+                  placeholder="Correo Institucional"
+                >
+              </div>
+
+              <div class="auth-field">
+                <label for="loginPass">INGRESE CONTRASEÑA</label>
+                <input
+                  type="password"
+                  id="loginPass"
+                  value="Demo2026!"
+                  placeholder="Contraseña"
+                >
+              </div>
+
+              <div class="auth-actions">
+                <button type="submit" class="auth-btn">INGRESAR</button>
+
+                <p class="auth-lost-text">¿HAS PERDIDO LA CONTRASEÑA?</p>
+                <button type="button" class="auth-btn" onclick="setScreen('recuperar')">RECUPERAR</button>
+
+                <button type="button" class="auth-link-register" onclick="setScreen('registro')">
+                  ¿No tienes cuenta de estudiante? Solicitar registro
+                </button>
+              </div>
+            </form>
+          </main>
+        </div>
+      `;
+      }
+
+      function render() {
+        const app = document.getElementById('app');
+
+        // Pantallas de autenticación a pantalla completa
+        if (P.screen === 'login' || P.screen === 'welcome') {
+          app.innerHTML = renderLoginScreen();
+          return;
+        }
+
+        const profile = ROLE_PROFILES[P.role] || ROLE_PROFILES.Alumno;
+        const activeMenu = MENU[P.role] || MENU.Alumno;
+
+        const navHtml = activeMenu
+          .map(
+            ([s, label]) => `
+        <button type="button" class="sidebar__link ${
+          P.screen === s ? 'sidebar__link--active' : ''
+        }" onclick="setScreen('${s}')">
+          ${e(label)}
+        </button>
+      `
+          )
+          .join('');
+
+        app.innerHTML = `
+        <!-- ================= ENCABEZADO ================= -->
+        <header class="header">
+          <div class="header__left">
+            <img class="header__logo" src="C:\\Users\\naboa\\Documents\\Ing. de Software\\Unidad III\\Proyecto\\IMAGENES\\tec(1).png" onerror="this.style.display='none'" alt="Tecnológico Nacional de México">
+            <div class="header__title">
+              <p>PLATAFORMA DE PRÉSTAMO DE MATERIAL</p>
+              <p>LABORATORIO DE ELÉCTRICA</p>
+            </div>
+          </div>
+
+          <div class="header__right">
+            <button type="button" class="header__bell" aria-label="Notificaciones" onclick="notify('Tienes ${
+              P.savedRequests
+            } notificación(es) activa(s) para el perfil ${
+          profile.label
+        }.', 'good')">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="#1d1b20">
+                <path d="M12 22c1.1 0 2-.9 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/>
+              </svg>
+              <span class="header__badge">${P.savedRequests}</span>
+            </button>
+
+            <div class="header__user" id="headerUserInfo">
+              <span>${e(profile.name)}</span>
+              <span>${e(profile.subline)}</span>
+            </div>
+
+            <div class="header__avatar" id="headerAvatar" style="background:${
+              profile.avatarBg
+            }" title="Perfil: ${e(
+          profile.label
+        )}" onclick="setScreen('perfil-rol')">
+              ${e(profile.initial)}
+            </div>
+          </div>
+        </header>
+
+        <div class="layout">
+          <!-- ================= MENÚ LATERAL ================= -->
+          <aside class="sidebar">
+            <div>
+              <h2 class="sidebar__title">MENÚ</h2>
+              <nav>
+                ${navHtml}
+                <button type="button" class="sidebar__link sidebar__link--logout" onclick="setScreen('login')">
+                  CERRAR SESIÓN
+                </button>
+              </nav>
+            </div>
+
+            <div class="sidebar__role-bar">
+              <span class="sidebar__role-label">CAMBIAR PERFIL RÁPIDO</span>
+              <div class="sidebar__role-btns">
+                <button type="button" class="${
+                  P.role === 'Alumno' ? 'is-on' : ''
+                }" onclick="switchRole('Alumno')">Alumno</button>
+                <button type="button" class="${
+                  P.role === 'Encargado' ? 'is-on' : ''
+                }" onclick="switchRole('Encargado')">Encargado</button>
+                <button type="button" class="${
+                  P.role === 'Administrador' ? 'is-on' : ''
+                }" onclick="switchRole('Administrador')">Admin</button>
+              </div>
+            </div>
+          </aside>
+
+          <!-- ================= CONTENIDO ================= -->
+          <main class="content">
+            <section class="card">
+              ${P.notice ? alertBox(e(P.notice), P.noticeKind) : ''}
+              ${view()}
+            </section>
+          </main>
+        </div>
+      `;
+
+        if (P.screen === 'nueva-solicitud') {
+          initCustomCalendars();
+        }
+      }
+
+      function view() {
+        switch (P.screen) {
+          case 'registro':
+            return `
+            ${cardHead(
+              'CU11 · RF14 · A03',
+              'REGISTRO CONTROLADO DE ALUMNO',
+              'UNA CUENTA NUEVA QUEDA PENDIENTE HASTA QUE TI AUTORICE SU ACTIVACIÓN'
+            )}
+            <div class="form-grid">
+              ${boxField(
+                'full',
+                'NOMBRE COMPLETO',
+                'Label',
+                'text',
+                'Arriaga Lara Nabor'
+              )}
+              ${boxField(
+                'control',
+                'NÚMERO DE CONTROL',
+                'Label',
+                'text',
+                '24200864'
+              )}
+              ${boxField(
+                'email',
+                'CORREO INSTITUCIONAL',
+                'Label',
+                'email',
+                'l24200864@pachuca.tecnm.mx'
+              )}
+              ${boxField(
+                'regpass',
+                'CONTRASEÑA',
+                'Label',
+                'password',
+                'Demo2026!'
+              )}
+            </div>
+            <div class="actions-row">
+              <button type="button" class="btn btn--send" onclick="notify('Registro recibido. Cuenta creada en estado Pendiente; todavía no puede iniciar sesión.','good')">ENVIAR REGISTRO</button>
+              ${actionBtn('VOLVER AL LOGIN', 'login', 'ghost')}
+            </div>
+          `;
+
+          case 'recuperar':
+            return `
+            ${cardHead(
+              'CU19 · RF19 · A02/S07',
+              'RECUPERAR CONTRASEÑA',
+              'FUNCIÓN PROPUESTA (P-08 A P-10). SIMULACIÓN SIN ENVÍO REAL'
+            )}
+            <div class="form-grid">
+              ${boxSelect(
+                'rrole',
+                'TIPO DE CUENTA',
+                'Label',
+                Object.keys(ROLE_PROFILES),
+                P.role,
+                'P.role=this.value;render()'
+              )}
+              ${boxField(
+                'rmail',
+                'CORREO INSTITUCIONAL',
+                'Label',
+                'email',
+                ROLE_PROFILES[P.role].email
+              )}
+              ${boxField(
+                'rid',
+                P.role === 'Alumno'
+                  ? 'NÚMERO DE CONTROL'
+                  : 'IDENTIFICADOR DE PERSONAL',
+                'Label',
+                'text',
+                ROLE_PROFILES[P.role].id
+              )}
+            </div>
+            ${alertBox(
+              'Respuesta de privacidad: la pantalla no confirma ni desmiente si existe la cuenta.',
+              'warn'
+            )}
+            <div class="actions-row">
+              <button type="button" class="btn btn--send" onclick="setScreen('token')">SOLICITAR ENLACE/CÓDIGO</button>
+              ${actionBtn('REGRESAR AL LOGIN', 'login', 'ghost')}
+            </div>
+          `;
+
+          case 'token':
+            return `
+            ${cardHead(
+              'CU19 · S07 · PROPUESTO',
+              'VERIFICACIÓN DE ENLACE TEMPORAL',
+              'EL RESTABLECIMIENTO SOLO SE MUESTRA TRAS VERIFICAR EL CÓDIGO'
+            )}
+            <div class="form-grid">
+              ${boxField(
+                'token',
+                'CÓDIGO DE UN SOLO USO',
+                'Label',
+                'text',
+                'DEMO-OK'
+              )}
+              ${boxField(
+                'newpass',
+                'NUEVA CONTRASEÑA',
+                'Label',
+                'password',
+                'NuevoDemo2026!'
+              )}
+            </div>
+            <div class="actions-row">
+              <button type="button" class="btn btn--send" onclick="get('token')==='DEMO-OK'?notify('Código válido: hash actualizado; token consumido (simulación).','good'):notify('Enlace inválido o vencido. Contraseña sin cambios.','danger')">CONFIRMAR CÓDIGO</button>
+              <button type="button" class="btn btn--cancel" onclick="notify('Enlace inválido o vencido. La contraseña no cambia.','danger')">SIMULAR VENCIMIENTO</button>
+              ${actionBtn('IR AL LOGIN', 'login', 'ghost')}
+            </div>
+          `;
+
+          case 'perfil-rol':
+            return `
+            ${cardHead(
+              'PERFIL ACTIVO',
+              'DATOS DEL USUARIO EN SESIÓN',
+              'INFORMACIÓN VINCULADA A LA CUENTA AUTENTICADA'
+            )}
+            <div class="mini-card">
+              <h3>${e(ROLE_PROFILES[P.role].name)}</h3>
+              <p>Rol: <strong>${e(
+                ROLE_PROFILES[P.role].label
+              )}</strong> · Identificador: <strong>${e(
+              ROLE_PROFILES[P.role].id
+            )}</strong></p>
+              <p>Correo institucional: <strong>${e(
+                ROLE_PROFILES[P.role].email
+              )}</strong></p>
+              <p style="margin-top:8px;">Estado de adeudo simulado: <strong>${
+                P.isDebt ? 'Con adeudo activo' : 'Sin adeudo'
+              }</strong></p>
+            </div>
+            <div class="actions-row">
+              <button type="button" class="btn btn--cancel" onclick="P.isDebt=!P.isDebt;render()">${
+                P.isDebt ? 'QUITAR' : 'ACTIVAR'
+              } ADEUDO SIMULADO</button>
+              ${actionBtn('CERRAR SESIÓN', 'login', 'ghost')}
+            </div>
+          `;
+
+          case 'panel-alumno':
+            return `
+            ${panelView('PANEL DEL ALUMNO', [
+              ['CU02', 'Nueva solicitud', 'nueva-solicitud', '+'],
+              ['CU01', 'Consultar catálogo', 'catalogo', '03'],
+              [
+                'CU03',
+                'Estado e historial',
+                'historial',
+                String(P.savedRequests),
+              ],
+            ])}
+          `;
+
+          case 'panel-encargado':
+            return panelView('PANEL DEL ENCARGADO', [
+              ['CU04', 'Bandeja de solicitudes', 'bandeja', '02'],
+              ['CU05', 'Entrega en ventanilla', 'entrega', '01'],
+              ['CU06', 'Devoluciones', 'devolucion', '02'],
+              ['CU07/08', 'Inventario y QR', 'gestion-catalogo', '↗'],
+              ['CU09', 'Reportes del taller', 'reportes', '03'],
+              ['CU01', 'Catálogo', 'catalogo', '03'],
+            ]);
+
+          case 'panel-admin':
+            return panelView('PANEL TI · ADMINISTRACIÓN', [
+              ['CU12', 'Usuarios y roles', 'usuarios', '03'],
+              ['CU13', 'Supervisar respaldos', 'respaldos', '01'],
+              ['CU14', 'Consultar bitácora', 'bitacora', '09'],
+            ]);
+
+          case 'catalogo':
+            return `
+            ${cardHead(
+              'CU01 · RF01 · A04',
+              'CATÁLOGO DE MATERIAL',
+              'CONSULTA SIN RESERVA NI MODIFICACIÓN DE EXISTENCIAS'
+            )}
+            <div class="form-grid">
+              ${boxField(
+                'search',
+                'BUSCAR POR NOMBRE O CÓDIGO',
+                'Label',
+                'text',
+                '',
+                'MULTIMETRO'
+              )}
+              ${boxSelect(
+                'category',
+                'CATEGORÍA',
+                'Label',
+                [
+                  ['', 'Todas'],
+                  ['Medición', 'Medición'],
+                  ['Herramientas', 'Herramientas'],
+                ],
+                ''
+              )}
+            </div>
+            <div class="actions-row">
+              <button type="button" class="btn btn--send" onclick="setScreen('material')">BUSCAR Y VER DETALLE</button>
+              <button type="button" class="btn btn--cancel" onclick="notify('Sin coincidencias: lista vacía; las existencias no cambian.','warn')">SIN COINCIDENCIAS</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Material</th><th>Disponible</th><th>En préstamo</th><th>Estado</th><th>Acción</th></tr>
+                </thead>
+                <tbody>
+                  ${DATA.mat
+                    .map((m, i) => {
+                      const disp = i === 0 ? P.stock : m[2];
+                      return `
+                      <tr>
+                        <td><strong>${e(m[1])}</strong><div class="mini">${e(
+                        m[0]
+                      )}</div></td>
+                        <td>${disp}</td>
+                        <td>${m[3]}</td>
+                        <td><span class="tag ${
+                          disp === 0 ? 'bad' : disp <= m[4] ? 'warn' : 'good'
+                        }">${
+                        disp === 0
+                          ? 'Sin disponibles'
+                          : disp <= m[4]
+                          ? 'Stock bajo'
+                          : 'Disponible'
+                      }</span></td>
+                        <td><button type="button" class="btn btn--send btn--sm" onclick="P.selectedIndex=${i};P.selectedMaterial='${
+                        m[1]
+                      }';setScreen('material')">VER DETALLE</button></td>
+                      </tr>
+                    `;
+                    })
+                    .join('')}
+                </tbody>
+              </table>
+            </div>
+          `;
+
+          case 'material':
+            const matItem = DATA.mat[P.selectedIndex] || DATA.mat[0];
+            const currentDisp = P.selectedIndex === 0 ? P.stock : matItem[2];
+            return `
+            ${cardHead(
+              'CU01 · DETALLE · C03/C04',
+              matItem[1],
+              `${matItem[0]} · DISPONIBILIDAD EN TIEMPO REAL`
+            )}
+            <div class="grid-cards two">
+              <div class="mini-card">
+                <span class="badge-code">PIEZAS DISPONIBLES</span>
+                <div class="kpi">${currentDisp}</div>
+                <span class="tag ${currentDisp > 0 ? 'good' : 'bad'}">${
+              currentDisp > 0 ? 'Disponible' : 'Agotado'
+            }</span>
+                <p>El inventario se calcula por pieza y estado.</p>
+              </div>
+              <div class="mini-card">
+                <span class="badge-code">STOCK MÍNIMO</span>
+                <div class="kpi">${matItem[4]}</div>
+                <p>Las cantidades son informativas hasta la entrega confirmada.</p>
+              </div>
+            </div>
+            <div class="actions-row">
+              ${
+                P.role === 'Alumno'
+                  ? actionBtn('SOLICITAR ESTE MATERIAL', 'nueva-solicitud')
+                  : actionBtn('GESTIONAR PIEZA', 'gestion-catalogo')
+              }
+              ${actionBtn('VOLVER AL CATÁLOGO', 'catalogo', 'ghost')}
+            </div>
+          `;
+
+          case 'nueva-solicitud':
+            return `
+            ${cardHead(
+              'CU02 / CU15 · RF02',
+              'NUEVA SOLICITUD DE PRÉSTAMO',
+              'COMPLETA LA INFORMACIÓN DEL MATERIAL QUE QUISIERA PEDIR'
+            )}
+            <form class="form" onsubmit="event.preventDefault(); createRequest();">
+              <div class="form__left">
+                <label class="form__label" for="smat">MATERIAL</label>
+                <div class="box-control box-control--mat">
+                  <span class="field__tag">Label</span>
+                  <input type="text" id="smat" list="matList" value="${e(
+                    P.selectedMaterial
+                  )}" placeholder="MULTIMETRO">
+                  <datalist id="matList">
+                    ${DATA.mat
+                      .map((m) => `<option value="${e(m[1])}">`)
+                      .join('')}
+                  </datalist>
+                </div>
+
+                <span class="form__label form__label--qty">CANTIDAD</span>
+                <div class="qty">
+                  <div class="qty__buttons">
+                    <button type="button" onclick="updateQty(-1)" aria-label="Restar">−</button>
+                    <span class="qty__sep"></span>
+                    <button type="button" onclick="updateQty(1)" aria-label="Sumar">+</button>
+                  </div>
+                  <input type="text" id="sqty" class="qty__value" value="${
+                    P.qty
+                  }" readonly>
+                </div>
+              </div>
+
+              <div class="form__right">
+                <label class="form__label" for="proposito">PROPÓSITO DE USO</label>
+                <div class="textarea">
+                  <span class="field__tag">Label</span>
+                  <textarea id="proposito" placeholder="Escriba Texto"></textarea>
+                </div>
+              </div>
+
+              <div class="form__bottom">
+                <div class="date" data-calendar>
+                  <span class="form__label">FECHA DE PRÉSTAMO</span>
+                  <div class="date__input">
+                    <span class="field__tag">Date</span>
+                    <input type="text" id="startDate" value="11/11/2026" readonly>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#49454f" stroke-width="2">
+                      <rect x="3" y="4" width="18" height="18" rx="2"/>
+                      <path d="M16 2v4M8 2v4M3 10h18"/>
+                    </svg>
+                  </div>
+
+                  <div class="cal">
+                    <div class="cal__nav">
+                      <button type="button" class="cal__prev" aria-label="Mes anterior">‹</button>
+                      <select class="cal__month-select" aria-label="Seleccionar mes"></select>
+                      <span class="cal__arrow">▾</span>
+                      <select class="cal__year-select" aria-label="Seleccionar año"></select>
+                      <button type="button" class="cal__next" aria-label="Mes siguiente">›</button>
+                    </div>
+                    <div class="cal__grid"></div>
+                    <div class="cal__actions">
+                      <button type="button" class="cal__cancel">Cancel</button>
+                      <button type="button" class="cal__ok">OK</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="date" data-calendar>
+                  <span class="form__label">FECHA DE DEVOLUCIÓN</span>
+                  <div class="date__input">
+                    <span class="field__tag">Date</span>
+                    <input type="text" id="endDate" value="11/17/2026" readonly>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#49454f" stroke-width="2">
+                      <rect x="3" y="4" width="18" height="18" rx="2"/>
+                      <path d="M16 2v4M8 2v4M3 10h18"/>
+                    </svg>
+                  </div>
+
+                  <div class="cal">
+                    <div class="cal__nav">
+                      <button type="button" class="cal__prev" aria-label="Mes anterior">‹</button>
+                      <select class="cal__month-select" aria-label="Seleccionar mes"></select>
+                      <span class="cal__arrow">▾</span>
+                      <select class="cal__year-select" aria-label="Seleccionar año"></select>
+                      <button type="button" class="cal__next" aria-label="Mes siguiente">›</button>
+                    </div>
+                    <div class="cal__grid"></div>
+                    <div class="cal__actions">
+                      <button type="button" class="cal__cancel">Cancel</button>
+                      <button type="button" class="cal__ok">OK</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="form__actions">
+                  <button type="button" class="btn btn--cancel" onclick="setScreen('catalogo')">CANCELAR</button>
+                  <button type="submit" class="btn btn--send">
+                    ENVIAR
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="#00a8e8">
+                      <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </form>
+          `;
+
+          case 'solicitud-ok':
+            return `
+            ${cardHead(
+              'CU02 · RESULTADO POSITIVO',
+              'SOLICITUD REGISTRADA',
+              'FOLIOS Y ESTADO ACTUALIZADOS EN EL HISTORIAL'
+            )}
+            ${alertBox(
+              `Folio <strong>SOL-2026-014</strong> (${e(
+                P.selectedMaterial
+              )} · ${P.qty} pza). Estado: Pendiente. Existencias sin cambios.`,
+              'good'
+            )}
+            <div class="actions-row">
+              ${actionBtn('CONSULTAR HISTORIAL', 'historial')}
+              ${actionBtn('REGRESAR AL CATÁLOGO', 'catalogo', 'ghost')}
+            </div>
+          `;
+
+          case 'solicitud-error':
+            return `
+            ${cardHead(
+              'CU02 / CU15 · ALTERNATIVA',
+              'SOLICITUD NO REGISTRADA',
+              'REVISA LAS REGLAS DE VALIDACIÓN DEL PRÉSTAMO'
+            )}
+            ${alertBox(
+              'No se creó la solicitud. Motivo: adeudo activo, cantidad mayor a disponible o fecha de devolución anterior al préstamo.',
+              'danger'
+            )}
+            <div class="actions-row">
+              ${actionBtn('CORREGIR FORMULARIO', 'nueva-solicitud')}
+              ${actionBtn('VER CATÁLOGO', 'catalogo', 'ghost')}
+            </div>
+          `;
+
+          case 'historial':
+            return `
+            ${cardHead(
+              'CU03 · RF04 · A06',
+              'MIS SOLICITUDES E HISTORIAL',
+              'SOLO SE MUESTRAN REGISTROS DEL ALUMNO AUTENTICADO'
+            )}
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Folio</th><th>Material</th><th>Cantidad</th><th>Estado</th><th>Acción</th></tr></thead>
+                <tbody>
+                  <tr>
+                    <td><strong>SOL-2026-014</strong></td>
+                    <td>${e(P.selectedMaterial)}</td>
+                    <td>${P.qty}</td>
+                    <td><span class="tag ${
+                      P.requestState === 'Entregada' ||
+                      P.requestState === 'Aprobada'
+                        ? 'good'
+                        : P.requestState === 'Rechazada'
+                        ? 'bad'
+                        : 'warn'
+                    }">${P.requestState}</span></td>
+                    <td>${actionBtn('VER DETALLE', 'solicitud-detalle')}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="actions-row">
+              <button type="button" class="btn btn--cancel" onclick="notify('Acceso denegado: no puedes consultar solicitudes de otro Alumno.','danger')">INTENTAR ABRIR FOLIO AJENO</button>
+              ${actionBtn('VOLVER AL CATÁLOGO', 'catalogo', 'ghost')}
+            </div>
+          `;
+
+          case 'solicitud-detalle':
+            return `
+            ${cardHead(
+              'CU03 · C05/C07/C10',
+              'DETALLE DE SOLICITUD · SOL-2026-014',
+              `ESTADO ACTUAL: ${P.requestState.toUpperCase()}`
+            )}
+            <div class="mini-card">
+              <h3>${e(P.selectedMaterial)}</h3>
+              <p>Solicitante: Arriaga Lara Nabor · Cantidad: ${P.qty}</p>
+              <div style="margin: 10px 0;"><span class="tag">${
+                P.requestState
+              }</span></div>
+              <p>${
+                P.requestState === 'Aprobada'
+                  ? 'Tu solicitud fue aprobada. Preséntate en ventanilla.'
+                  : P.requestState === 'Entregada'
+                  ? 'Entrega registrada. Recuerda devolver las piezas.'
+                  : P.requestState === 'Rechazada'
+                  ? 'Solicitud rechazada: ' + e(P.rejectReason || 'Sin motivo')
+                  : 'Solicitud recibida, pendiente de revisión.'
+              }</p>
+            </div>
+            <div class="actions-row">${actionBtn(
+              'REGRESAR AL HISTORIAL',
+              'historial',
+              'ghost'
+            )}</div>
+          `;
+
+          case 'bandeja':
+            return `
+            ${cardHead(
+              'CU04 · RF03 · A07',
+              'SOLICITUDES PENDIENTES',
+              'APROBAR NO DESCUENTA EXISTENCIAS HASTA LA ENTREGA EN VENTANILLA'
+            )}
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Folio</th><th>Alumno</th><th>Material</th><th>Estado</th><th>Acción</th></tr></thead>
+                <tbody>
+                  <tr>
+                    <td><strong>SOL-2026-014</strong></td>
+                    <td>Arriaga Lara Nabor</td>
+                    <td>${e(P.selectedMaterial)} · ${P.qty} pieza(s)</td>
+                    <td><span class="tag">${P.requestState}</span></td>
+                    <td>${actionBtn('ABRIR SOLICITUD', 'resolver')}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="actions-row">${actionBtn(
+              'VOLVER AL PANEL',
+              'panel-encargado',
+              'ghost'
+            )}</div>
+          `;
+
+          case 'resolver':
+            return `
+            ${cardHead(
+              'CU04 / CU16 · A07 · S01',
+              'RESOLVER SOLICITUD SOL-2026-014',
+              'EL RECHAZO EXIGE MOTIVO OBLIGATORIO'
+            )}
+            <div class="form-grid">
+              ${boxField(
+                'rqty',
+                'EXISTENCIA DISPONIBLE',
+                'Label',
+                'text',
+                String(P.stock),
+                '',
+                'readonly'
+              )}
+              ${boxField(
+                'reason',
+                'MOTIVO DEL RECHAZO',
+                'Label',
+                'text',
+                '',
+                'Obligatorio al rechazar'
+              )}
+            </div>
+            <div class="actions-row">
+              <button type="button" class="btn btn--send" onclick="approve()">APROBAR</button>
+              <button type="button" class="btn btn--danger" onclick="reject()">RECHAZAR</button>
+              <button type="button" class="btn btn--cancel" onclick="setScreen('conflicto')">SIMULAR CONFLICTO</button>
+              ${actionBtn('REGRESAR A BANDEJA', 'bandeja', 'ghost')}
+            </div>
+          `;
+
+          case 'resolucion-ok':
+            return `
+            ${cardHead(
+              'CU04 · RESOLUCIÓN',
+              'SOLICITUD RESUELTA',
+              'MOVIMIENTO REGISTRADO EN BITÁCORA'
+            )}
+            ${alertBox(
+              `Estado: <strong>${P.requestState}</strong>. Se generó aviso interno y registro en bitácora.`,
+              P.requestState === 'Rechazada' ? 'warn' : 'good'
+            )}
+            <div class="actions-row">
+              ${actionBtn('VOLVER A BANDEJA', 'bandeja', 'ghost')}
+              ${
+                P.requestState === 'Aprobada'
+                  ? actionBtn('CONTINUAR A ENTREGA', 'entrega')
+                  : ''
+              }
+            </div>
+          `;
+
+          case 'conflicto':
+            return `
+            ${cardHead(
+              'CU04 · ALTERNATIVA',
+              'CONFLICTO DE DISPONIBILIDAD',
+              'DISPONIBILIDAD INSUFICIENTE'
+            )}
+            ${alertBox(
+              'No se aprueba la solicitud: disponibilidad insuficiente. La solicitud permanece Pendiente.',
+              'danger'
+            )}
+            <div class="actions-row">
+              ${actionBtn('VOLVER AL DETALLE', 'resolver')}
+              ${actionBtn('VOLVER A BANDEJA', 'bandeja', 'ghost')}
+            </div>
+          `;
+
+          case 'entrega':
+            return `
+            ${cardHead(
+              'CU05 / CU15 / CU17 · A08',
+              'REGISTRAR ENTREGA',
+              'VALIDA AUTORIZACIÓN, ADEUDO, IDENTIFICADORES Y DISPONIBILIDAD'
+            )}
+            <div class="form-grid">
+              ${boxField(
+                'deliveryFolio',
+                'FOLIO APROBADO',
+                'Label',
+                'text',
+                'SOL-2026-014'
+              )}
+              ${boxField(
+                'deliveryCode',
+                'CÓDIGO QR / BARRAS O CORTO',
+                'Label',
+                'text',
+                'PZA-001'
+              )}
+              ${boxField(
+                'deliveryQty',
+                'NÚMERO DE PIEZAS',
+                'Label',
+                'number',
+                String(P.qty)
+              )}
+            </div>
+            <div class="actions-row">
+              <button type="button" class="btn btn--send" onclick="deliver(false)">CONFIRMAR ENTREGA</button>
+              <button type="button" class="btn btn--danger" onclick="deliver(true)">SIMULAR DOBLE ENTREGA</button>
+              ${actionBtn('VOLVER AL PANEL', 'panel-encargado', 'ghost')}
+            </div>
+          `;
+
+          case 'entrega-ok':
+            return `
+            ${cardHead(
+              'CU05 · COMPROBANTE',
+              'ENTREGA REGISTRADA',
+              'PRÉSTAMO ACTIVO Y EXISTENCIAS ACTUALIZADAS'
+            )}
+            ${alertBox(
+              'Comprobante <strong>ENT-2026-014</strong> · Préstamo Activo · Solicitud Entregada.',
+              'good'
+            )}
+            <div class="actions-row">
+              ${actionBtn('REGISTRAR DEVOLUCIÓN', 'devolucion')}
+              ${actionBtn('VOLVER AL PANEL', 'panel-encargado', 'ghost')}
+            </div>
+          `;
+
+          case 'entrega-error':
+            return `
+            ${cardHead(
+              'CU05 · ALTERNATIVA',
+              'DOBLE ENTREGA BLOQUEADA',
+              'OPERACIÓN CANCELADA SIN DOBLE DESCUENTO'
+            )}
+            ${alertBox(
+              'La pieza ya no está Disponible o tiene entrega activa. Operación cancelada completamente.',
+              'danger'
+            )}
+            <div class="actions-row">
+              ${actionBtn('CORREGIR ENTREGA', 'entrega')}
+              ${actionBtn('VOLVER', 'panel-encargado', 'ghost')}
+            </div>
+          `;
+
+          case 'devolucion':
+            return `
+            ${cardHead(
+              'CU06 / CU17 / CU18 · RF06',
+              'REGISTRAR DEVOLUCIÓN',
+              `PRÉSTAMO PRE-2026-014 · ENTREGADAS: ${P.loanUnits} · DEVUELTAS: ${P.returned}`
+            )}
+            <div class="form-grid">
+              ${boxField(
+                'returnQty',
+                'PIEZAS A DEVOLVER',
+                'Label',
+                'number',
+                String(Math.max(1, P.loanUnits - P.returned))
+              )}
+              ${boxSelect(
+                'condition',
+                'CONDICIÓN',
+                'Label',
+                ['Buen estado', 'Dañada'],
+                'Buen estado'
+              )}
+            </div>
+            <div class="actions-row">
+              <button type="button" class="btn btn--send" onclick="doReturn()">CONFIRMAR DEVOLUCIÓN</button>
+              ${actionBtn('VOLVER', 'panel-encargado', 'ghost')}
+            </div>
+          `;
+
+          case 'devolucion-ok':
+            return `
+            ${cardHead(
+              'CU06 · COMPROBANTE',
+              'DEVOLUCIÓN REGISTRADA',
+              'ESTADO DEL PRÉSTAMO ACTUALIZADO'
+            )}
+            ${alertBox(
+              P.loanActive
+                ? 'Devolución parcial. Préstamo permanece Activo; adeudo vigente.'
+                : 'Devolución completa. Préstamo Cerrado y adeudo liberado.',
+              'good'
+            )}
+            <div class="actions-row">
+              ${
+                P.loanActive
+                  ? actionBtn('DEVOLVER PIEZAS RESTANTES', 'devolucion')
+                  : ''
+              }
+              ${actionBtn('VOLVER', 'panel-encargado', 'ghost')}
+            </div>
+          `;
+
+          case 'gestion-catalogo':
+            return `
+            ${cardHead(
+              'CU07 · RF08 · A10',
+              'GESTIONAR CATÁLOGO Y EXISTENCIAS',
+              'CADA ALTA, BAJA O AJUSTE EXIGE VALIDACIÓN Y BITÁCORA'
+            )}
+            <div class="form-grid">
+              ${boxSelect(
+                'operation',
+                'OPERACIÓN',
+                'Label',
+                ['Alta', 'Baja', 'Ajuste'],
+                'Alta'
+              )}
+              ${boxField(
+                'item',
+                'IDENTIFICADOR DE PIEZA',
+                'Label',
+                'text',
+                'PZA-004'
+              )}
+              ${boxField(
+                'reasoninv',
+                'MOTIVO',
+                'Label',
+                'text',
+                'Inventario físico validado'
+              )}
+            </div>
+            <div class="actions-row">
+              <button type="button" class="btn btn--send" onclick="notify('Operación de inventario validada y movimiento auditado (simulación).','good')">CONFIRMAR OPERACIÓN</button>
+              ${actionBtn('GENERAR QR', 'etiquetas', 'ghost')}
+            </div>
+          `;
+
+          case 'etiquetas':
+            return `
+            ${cardHead(
+              'CU08 · RF09 · A10',
+              'GENERAR ETIQUETA QR',
+              'IDENTIFICA LA PIEZA ÚNICA SIN DATOS PERSONALES'
+            )}
+            <div class="mini-card" style="max-width:360px;margin:0 auto;text-align:center;">
+              <h3>PZA-004</h3>
+              <div class="qr-mock">
+                ${Array.from(
+                  { length: 36 },
+                  (_, i) =>
+                    `<span style="background:${
+                      (i * 17 + i * i) % 7 < 3 ? '#1a2340' : '#fff'
+                    }"></span>`
+                ).join('')}
+              </div>
+              <p>Vista ilustrativa de etiqueta de pieza</p>
+              <div class="actions-row" style="justify-content:center;">
+                <button type="button" class="btn btn--send" onclick="notify('Etiqueta preparada para impresión local (simulada).','good')">PREPARAR IMPRESIÓN</button>
+                ${actionBtn('REGRESAR', 'gestion-catalogo', 'ghost')}
+              </div>
+            </div>
+          `;
+
+          case 'reportes':
+            return `
+            ${cardHead(
+              'CU09 · RF10/RF11/RF12',
+              'REPORTES DEL TALLER',
+              'CONSULTA DE USO, STOCK BAJO Y PENDIENTES'
+            )}
+            <div class="form-grid">
+              ${boxSelect(
+                'reportType',
+                'TIPO DE REPORTE',
+                'Label',
+                [
+                  ['Uso', 'Uso trimestral'],
+                  ['StockBajo', 'Stock bajo'],
+                  ['Pendientes', 'Pendientes de devolución'],
+                ],
+                P.report
+              )}
+              ${boxField('period', 'PERÍODO', 'Label', 'text', '2026-T4')}
+            </div>
+            <div class="actions-row">
+              <button type="button" class="btn btn--send" onclick="P.report=get('reportType');renderReport()">GENERAR REPORTE</button>
+              <button type="button" class="btn btn--cancel" onclick="notify('Exportación PDF/CSV simulada.','warn')">EXPORTAR</button>
+            </div>
+            <div id="reportResult" style="margin-top:16px;">${reportResult()}</div>
+          `;
+
+          case 'usuarios':
+            return `
+            ${cardHead(
+              'CU12 · RF14/RF15 · A12',
+              'GESTIÓN DE USUARIOS Y ROLES',
+              'ADMINISTRA CUENTAS Y ESTADOS'
+            )}
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>ID</th><th>Usuario</th><th>Rol</th><th>Estado</th><th>Acción</th></tr></thead>
+                <tbody>
+                  ${DATA.users
+                    .map(
+                      (u, i) => `
+                    <tr>
+                      <td><strong>${e(u[0])}</strong></td>
+                      <td>${e(u[1])}</td>
+                      <td>${e(u[2])}</td>
+                      <td><span class="tag ${
+                        u[3] === 'Activa' ? 'good' : 'warn'
+                      }">${e(u[3])}</span></td>
+                      <td>
+                        <button type="button" class="btn btn--cancel btn--sm" onclick="DATA.users[${i}][3]=DATA.users[${i}][3]==='Activa'?'Inactiva':'Activa';P.changes.unshift('GestionUsuario '+DATA.users[${i}][0]);notify('Estado actualizado y auditado.','good')">
+                          CAMBIAR ESTADO
+                        </button>
+                      </td>
+                    </tr>
+                  `
+                    )
+                    .join('')}
+                </tbody>
+              </table>
+            </div>
+            <div class="actions-row">${actionBtn(
+              'VOLVER',
+              'panel-admin',
+              'ghost'
+            )}</div>
+          `;
+
+          case 'respaldos':
+            return `
+            ${cardHead(
+              'CU13 · RF16/RNF07 · A13',
+              'SUPERVISAR RESPALDOS',
+              'ESTADO DE COPIAS PROGRAMADAS'
+            )}
+            <div class="grid-cards two">
+              <div class="mini-card">
+                <span class="badge-code">ÚLTIMA COPIA</span>
+                <div class="kpi">19/11</div>
+                <span class="tag good">Exitoso</span>
+                <p>Integridad verificada</p>
+              </div>
+              <div class="mini-card">
+                <span class="badge-code">RESTAURACIÓN</span>
+                <div class="kpi">OK</div>
+                <p>Prueba registrada en entorno local</p>
+              </div>
+            </div>
+            <div class="actions-row">
+              <button type="button" class="btn btn--danger" onclick="notify('Alerta: último respaldo Fallido o integridad no verificada.','danger')">SIMULAR FALLO</button>
+              ${actionBtn('VOLVER', 'panel-admin', 'ghost')}
+            </div>
+          `;
+
+          case 'bitacora':
+            return `
+            ${cardHead(
+              'CU14 / CU16 · RF17/RF18',
+              'BITÁCORA DE MOVIMIENTOS',
+              'SOLO LECTURA'
+            )}
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Evento</th><th>Fecha</th><th>Actor</th><th>Resultado</th></tr></thead>
+                <tbody>
+                  <tr><td>Entrega</td><td>19/11/2026 10:30</td><td>Carlos Reyes</td><td><span class="tag good">Exitoso</span></td></tr>
+                  <tr><td>AccesoDenegado</td><td>19/11/2026 10:20</td><td>No identificado</td><td><span class="tag bad">Denegado</span></td></tr>
+                  ${P.changes
+                    .map(
+                      (x) =>
+                        `<tr><td>${e(x)}</td><td>19/11/2026</td><td>${e(
+                          ROLE_PROFILES[P.role].name
+                        )}</td><td><span class="tag good">Exitoso</span></td></tr>`
+                    )
+                    .join('')}
+                </tbody>
+              </table>
+            </div>
+            <div class="actions-row">${actionBtn(
+              'VOLVER',
+              'panel-admin',
+              'ghost'
+            )}</div>
+          `;
+
+          default:
+            return `
+            ${cardHead(
+              'PANTALLA',
+              'RECORRIDO NO ENCONTRADO',
+              'REGRESA AL LOGIN'
+            )}
+            <div class="actions-row">${actionBtn(
+              'IR AL INICIO DE SESIÓN',
+              'login'
+            )}</div>
+          `;
+        }
+      }
+
+      /* ================= LÓGICA DE NEGOCIO ================= */
+      function doLogin() {
+        const idVal = get('loginControl');
+        const mailVal = get('loginEmail');
+        const passVal = get('loginPass');
+
+        if (!idVal || !mailVal || !passVal) {
+          notify(
+            'Por favor completa número de control/identificador, correo institucional y contraseña.',
+            'danger'
+          );
+          return;
+        }
+
+        if (passVal !== 'Demo2026!' || !P.accountActive) {
+          notify(
+            'Acceso denegado. Credenciales incorrectas o cuenta inactiva; intento auditado.',
+            'danger'
+          );
+          return;
+        }
+
+        const assignedRole =
+          P.loginCategory === 'ESTUDIANTES' ? 'Alumno' : P.personalRole;
+        P.role = assignedRole;
+
+        if (
+          idVal.toUpperCase() !== ROLE_PROFILES[assignedRole].id.toUpperCase()
+        ) {
+          ROLE_PROFILES[assignedRole].id = idVal.toUpperCase();
+          ROLE_PROFILES[assignedRole].subline =
+            assignedRole === 'Alumno'
+              ? idVal.toUpperCase()
+              : `${idVal.toUpperCase()} · ${assignedRole.toUpperCase()}`;
+        }
+
+        if (assignedRole === 'Alumno') {
+          setScreen('catalogo', 'Alumno');
+        } else if (assignedRole === 'Encargado') {
+          setScreen('panel-encargado', 'Encargado');
+        } else {
+          setScreen('panel-admin', 'Administrador');
+        }
+      }
+
+      function updateQty(delta) {
+        const input = document.getElementById('sqty');
+        if (!input) return;
+        let val = (parseInt(input.value, 10) || 1) + delta;
+        if (val < 1) val = 1;
+        input.value = val;
+        P.qty = val;
+      }
+
+      function createRequest() {
+        const count = Number(get('sqty')) || 0;
+        const matName = (get('smat') || 'MULTIMETRO').toUpperCase();
+        const idx = DATA.mat.findIndex((m) => m[1].toUpperCase() === matName);
+        const available =
+          idx === 0 ? P.stock : idx > 0 ? DATA.mat[idx][2] : P.stock;
+
+        const startStr = get('startDate');
+        const endStr = get('endDate');
+        const [sm, sd, sy] = startStr.split('/').map(Number);
+        const [em, ed, ey] = endStr.split('/').map(Number);
+        const d1 = new Date(sy, sm - 1, sd);
+        const d2 = new Date(ey, em - 1, ed);
+
+        if (P.isDebt || count <= 0 || count > available || d2 < d1) {
+          setScreen('solicitud-error');
+          return;
+        }
+
+        P.selectedMaterial = matName;
+        P.selectedIndex = idx >= 0 ? idx : 0;
+        P.qty = count;
+        P.requestState = 'Pendiente';
+        P.savedRequests++;
+        setScreen('solicitud-ok');
+      }
+
+      function approve() {
+        if (P.qty > P.stock) {
+          setScreen('conflicto');
+          return;
+        }
+        P.requestState = 'Aprobada';
+        P.changes.unshift('SolicitudAprobada SOL-2026-014');
+        setScreen('resolucion-ok');
+      }
+
+      function reject() {
+        const reason = get('reason');
+        if (!reason) {
+          notify(
+            'El motivo del rechazo es obligatorio según regla de negocio.',
+            'danger'
+          );
+          return;
+        }
+        P.rejectReason = reason;
+        P.requestState = 'Rechazada';
+        P.changes.unshift('SolicitudRechazada SOL-2026-014');
+        setScreen('resolucion-ok');
+      }
+
+      function deliver(simulateDouble) {
+        if (simulateDouble || P.loanActive) {
+          setScreen('entrega-error');
+          return;
+        }
+        const q = Number(get('deliveryQty')) || P.qty;
+        if (q > P.stock) {
+          setScreen('entrega-error');
+          return;
+        }
+        P.stock -= q;
+        P.loanActive = true;
+        P.loanUnits = q;
+        P.returned = 0;
+        P.requestState = 'Entregada';
+        P.changes.unshift('Entrega ENT-2026-014');
+        setScreen('entrega-ok');
+      }
+
+      function doReturn() {
+        if (!P.loanActive) {
+          notify(
+            'No hay un préstamo activo para registrar devolución.',
+            'warn'
+          );
+          return;
+        }
+        const ret = Number(get('returnQty')) || 1;
+        const pending = P.loanUnits - P.returned;
+        if (ret <= 0 || ret > pending) {
+          notify(
+            'Cantidad inválida: excede las piezas pendientes de devolver.',
+            'danger'
+          );
+          return;
+        }
+        P.returned += ret;
+        if (get('condition') === 'Buen estado') {
+          P.stock += ret;
+        } else {
+          P.damaged += ret;
+        }
+        if (P.returned >= P.loanUnits) {
+          P.loanActive = false;
+        }
+        P.changes.unshift('Devolucion PRE-2026-014');
+        setScreen('devolucion-ok');
+      }
+
+      function reportResult() {
+        if (P.report === 'StockBajo') {
+          return `
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Código</th><th>Material</th><th>Disponible</th><th>Mínimo</th></tr></thead>
+              <tbody>
+                <tr><td>MAT-002</td><td>PINZA AMPERIMÉTRICA</td><td>1</td><td>2</td></tr>
+                <tr><td>MAT-003</td><td>CAUTÍN ELÉCTRICO</td><td>0</td><td>1</td></tr>
+              </tbody>
+            </table>
+          </div>
+        `;
+        }
+        if (P.report === 'Pendientes') {
+          return `
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Préstamo</th><th>Alumno</th><th>Pendientes</th><th>Estado</th></tr></thead>
+              <tbody>
+                <tr><td>PRE-2026-014</td><td>Arriaga Lara Nabor</td><td>${
+                  P.loanActive ? P.loanUnits - P.returned : 0
+                }</td><td>${P.loanActive ? 'Activo' : 'Cerrado'}</td></tr>
+              </tbody>
+            </table>
+          </div>
+        `;
+        }
+        return `
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Material</th><th>Solicitudes (2026-T4)</th><th>Piezas prestadas</th></tr></thead>
+            <tbody>
+              <tr><td>MULTIMETRO</td><td>18</td><td>24</td></tr>
+              <tr><td>PINZA AMPERIMÉTRICA</td><td>11</td><td>14</td></tr>
+            </tbody>
+          </table>
+        </div>
+      `;
+      }
+
+      function renderReport() {
+        const box = document.getElementById('reportResult');
+        if (box) box.innerHTML = reportResult();
+      }
+
+      /* ================= CALENDARIOS ================= */
+      function initCustomCalendars() {
+        const months = [
+          'January',
+          'February',
+          'March',
+          'April',
+          'May',
+          'June',
+          'July',
+          'August',
+          'September',
+          'October',
+          'November',
+          'December',
+        ];
+        const daysOfWeek = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+
+        document.querySelectorAll('[data-calendar]').forEach((container) => {
+          const input = container.querySelector('.date__input input');
+          const monthSelect = container.querySelector('.cal__month-select');
+          const yearSelect = container.querySelector('.cal__year-select');
+          const prevBtn = container.querySelector('.cal__prev');
+          const nextBtn = container.querySelector('.cal__next');
+          const grid = container.querySelector('.cal__grid');
+          const cancelBtn = container.querySelector('.cal__cancel');
+          const okBtn = container.querySelector('.cal__ok');
+
+          function parseDate(str) {
+            const [m, d, y] = str.split('/').map(Number);
+            return new Date(y, m - 1, d);
+          }
+
+          function formatDate(date) {
+            const mm = String(date.getMonth() + 1).padStart(2, '0');
+            const dd = String(date.getDate()).padStart(2, '0');
+            const yyyy = date.getFullYear();
+            return `${mm}/${dd}/${yyyy}`;
+          }
+
+          let confirmedDate = parseDate(input.value);
+          let selectedDate = new Date(confirmedDate);
+          let viewMonth = selectedDate.getMonth();
+          let viewYear = selectedDate.getFullYear();
+
+          months.forEach((name, idx) => {
+            const opt = document.createElement('option');
+            opt.value = idx;
+            opt.textContent = name;
+            monthSelect.appendChild(opt);
+          });
+
+          for (let y = 2024; y <= 2032; y++) {
+            const opt = document.createElement('option');
+            opt.value = y;
+            opt.textContent = y;
+            yearSelect.appendChild(opt);
+          }
+
+          function renderCalendar() {
+            monthSelect.value = viewMonth;
+            yearSelect.value = viewYear;
+            grid.innerHTML = '';
+
+            daysOfWeek.forEach((dow) => {
+              const span = document.createElement('span');
+              span.className = 'cal__dow';
+              span.textContent = dow;
+              grid.appendChild(span);
+            });
+
+            const firstDayIndex = new Date(viewYear, viewMonth, 1).getDay();
+            const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+            const daysInPrevMonth = new Date(viewYear, viewMonth, 0).getDate();
+
+            for (let i = firstDayIndex - 1; i >= 0; i--) {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'is-muted';
+              btn.textContent = daysInPrevMonth - i;
+              btn.addEventListener('click', () => {
+                viewMonth--;
+                if (viewMonth < 0) {
+                  viewMonth = 11;
+                  viewYear--;
+                }
+                selectedDate = new Date(
+                  viewYear,
+                  viewMonth,
+                  Number(btn.textContent)
+                );
+                input.value = formatDate(selectedDate);
+                renderCalendar();
+              });
+              grid.appendChild(btn);
+            }
+
+            for (let day = 1; day <= daysInMonth; day++) {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.textContent = day;
+
+              if (
+                selectedDate.getDate() === day &&
+                selectedDate.getMonth() === viewMonth &&
+                selectedDate.getFullYear() === viewYear
+              ) {
+                btn.classList.add('is-selected');
+              }
+
+              btn.addEventListener('click', () => {
+                selectedDate = new Date(viewYear, viewMonth, day);
+                input.value = formatDate(selectedDate);
+                renderCalendar();
+              });
+
+              grid.appendChild(btn);
+            }
+
+            const totalCells = firstDayIndex + daysInMonth;
+            const remainder = totalCells % 7 === 0 ? 0 : 7 - (totalCells % 7);
+
+            for (let nextDay = 1; nextDay <= remainder; nextDay++) {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'is-muted';
+              btn.textContent = nextDay;
+              btn.addEventListener('click', () => {
+                viewMonth++;
+                if (viewMonth > 11) {
+                  viewMonth = 0;
+                  viewYear++;
+                }
+                selectedDate = new Date(viewYear, viewMonth, nextDay);
+                input.value = formatDate(selectedDate);
+                renderCalendar();
+              });
+              grid.appendChild(btn);
+            }
+          }
+
+          prevBtn.addEventListener('click', () => {
+            viewMonth--;
+            if (viewMonth < 0) {
+              viewMonth = 11;
+              viewYear--;
+            }
+            renderCalendar();
+          });
+
+          nextBtn.addEventListener('click', () => {
+            viewMonth++;
+            if (viewMonth > 11) {
+              viewMonth = 0;
+              viewYear++;
+            }
+            renderCalendar();
+          });
+
+          monthSelect.addEventListener('change', () => {
+            viewMonth = Number(monthSelect.value);
+            renderCalendar();
+          });
+
+          yearSelect.addEventListener('change', () => {
+            viewYear = Number(yearSelect.value);
+            renderCalendar();
+          });
+
+          okBtn.addEventListener('click', () => {
+            confirmedDate = new Date(selectedDate);
+            input.value = formatDate(confirmedDate);
+          });
+
+          cancelBtn.addEventListener('click', () => {
+            selectedDate = new Date(confirmedDate);
+            viewMonth = confirmedDate.getMonth();
+            viewYear = confirmedDate.getFullYear();
+            input.value = formatDate(confirmedDate);
+            renderCalendar();
+          });
+
+          renderCalendar();
+        });
+      }
+
+      render();
+    </script>
+  </body>
+</html>
